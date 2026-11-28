@@ -517,6 +517,15 @@ function leadingRevertDepth(message: string): number {
   return depth;
 }
 
+/**
+ * Whether a commit undoes earlier work: an odd-depth `Revert "..."` message or a
+ * merge of an odd-depth revert branch. Its pull request reverts, so it is not
+ * attributed to a release.
+ */
+export function isNetRevertCommit(commit: CommitContext): boolean {
+  return leadingRevertDepth(commit.message ?? "") % 2 === 1 || getRevertBranchDepth(commit.branchName) % 2 === 1;
+}
+
 /** Extract identifiers being reverted. Returns [] if not an odd-depth revert. */
 export function extractRevertedIssueIdentifiersForCommit(commit: CommitContext): ExtractedIdentifier[] {
   if (!commit) return [];
