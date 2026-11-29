@@ -262,12 +262,60 @@ const DEEPEN_STRATEGIES = [
   { args: ["fetch", "--unshallow", "origin"], label: "Fetching full history" },
 ];
 
+const FETCH_TIMEOUT_MS = 30_000;
+
+let fetchDeadlineMs: number | null = null;
+
+/** Caps every git fetch at the given epoch-ms deadline; null restores the per-fetch default. */
+export function setFetchDeadline(deadlineMs: number | null): void {
+  fetchDeadlineMs = deadlineMs;
+}
+
+export class GitFetchTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GitFetchTimeoutError";
+  }
+}
+
+function runFetch(args: string[], cwd: string): void {
+  const command = `git ${args.join(" ")}`;
+  const limitMs =
+    fetchDeadlineMs === null ? FETCH_TIMEOUT_MS : Math.floor(Math.min(FETCH_TIMEOUT_MS, fetchDeadlineMs - Date.now()));
+  if (limitMs <= 0) {
+    throw new GitFetchTimeoutError(
+      `${command} not started: no time left in the --timeout budget. Raise --timeout or fetch more history in CI (for example a full clone).`,
+    );
+  }
+  const limit = limitMs >= 1000 ? `${Math.round(limitMs / 1000)}s` : `${limitMs}ms`;
+  verbose(`Running ${command} (time limit ${limit})`);
+  const started = Date.now();
+  try {
+    // A timeout of 0 means "no limit" to execFileSync, hence the limitMs <= 0 guard above.
+    execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: limitMs });
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stderr?: string | Buffer | null };
+    if (err.code === "ETIMEDOUT" || Date.now() - started >= limitMs) {
+      const remedy =
+        limitMs < FETCH_TIMEOUT_MS
+          ? "Raise --timeout or fetch more history in CI (for example a full clone)."
+          : "Fetch more history in CI (for example a full clone), or fetch the base branch before running linear-release.";
+      throw new GitFetchTimeoutError(`${command} timed out after ${limit}. ${remedy}`);
+    }
+    const stderr = (err.stderr ?? "").toString().trim();
+    throw new Error(`${command} failed: ${stderr || err.message}`);
+  }
+}
+
 function deepenUntil(cwd: string, check: () => boolean): boolean {
   for (const { args, label } of DEEPEN_STRATEGIES) {
     verbose(label);
     try {
-      execFileSync("git", args, { cwd, stdio: ["ignore", "ignore", "pipe"], timeout: 30_000 });
+      runFetch(args, cwd);
     } catch (e) {
+      if (e instanceof GitFetchTimeoutError) {
+        throw e;
+      }
       const reason = e instanceof Error ? e.message : String(e);
       verbose(`Strategy "${label}" failed: ${reason}`);
       continue;
@@ -318,6 +366,34 @@ export function verifyAncestorReachable(sha: string, headSha: string, cwd: strin
 }
 
 /**
+ * True iff HEAD is an ancestor of the anchor (HEAD is behind it). Deepens a shallow clone
+ * only until either direction is confirmed: once the anchor is known to be an ancestor of HEAD,
+ * HEAD cannot be behind it, so further fetches would be wasted.
+ */
+export function isBehindAnchor(headSha: string, anchorSha: string, cwd: string = process.cwd()): boolean {
+  if (!SHA_PATTERN.test(headSha) || !SHA_PATTERN.test(anchorSha)) {
+    return false;
+  }
+  if (headSha === anchorSha) {
+    return true;
+  }
+
+  const headBehind = () => commitExists(headSha, cwd) && isAncestor(headSha, anchorSha, cwd);
+  const anchorBehind = () => commitExists(anchorSha, cwd) && isAncestor(anchorSha, headSha, cwd);
+
+  if (headBehind()) {
+    return true;
+  }
+  if (anchorBehind() || !isShallowRepository(cwd)) {
+    return false;
+  }
+
+  verbose(`Cannot order ${headSha.slice(0, 7)} and ${anchorSha.slice(0, 7)} on shallow repo; deepening`);
+  deepenUntil(cwd, () => headBehind() || anchorBehind());
+  return headBehind();
+}
+
+/**
  * Resolves a git ref, tag, or SHA to a full commit SHA.
  *
  * Shallow or single-branch clones often lack the target locally:
@@ -342,13 +418,12 @@ export function resolveCommitRef(ref: string, cwd: string = process.cwd()): stri
     }
     try {
       verbose(`Ref "${ref}" not in local history; fetching from origin`);
-      execFileSync("git", ["fetch", "--", "origin", ref], {
-        cwd,
-        stdio: ["ignore", "ignore", "ignore"],
-        timeout: 30_000,
-      });
+      runFetch(["fetch", "--", "origin", ref], cwd);
       return resolve("FETCH_HEAD");
-    } catch {
+    } catch (e) {
+      if (e instanceof GitFetchTimeoutError) {
+        throw e;
+      }
       throw new Error(`Could not resolve "${ref}" to a commit. Use a valid commit SHA, tag, or ref.`);
     }
   }

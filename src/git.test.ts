@@ -1,9 +1,9 @@
 import * as childProcess from "node:child_process";
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { findBaseSha } from "./base-sha";
 import { findAnchorAheadOfHead } from "./scan-base";
 import { ConfigurationError } from "./provider";
@@ -23,8 +23,11 @@ import {
   getCurrentGitInfo,
   getCommitParents,
   getRemoteUrl,
+  GitFetchTimeoutError,
   isAncestor,
+  isBehindAnchor,
   normalizePathspec,
+  setFetchDeadline,
   resolveFirstSyncBoundary,
   resolveCommitRef,
 } from "./git";
@@ -1481,6 +1484,7 @@ describe("Git input security", () => {
     const deps = {
       isAncestor: (a: string, b: string) => isAncestor(a, b, cwd),
       verifyAncestorReachable: (a: string, b: string) => verifyAncestorReachable(a, b, cwd),
+      isBehindAnchor: (a: string, b: string) => isBehindAnchor(a, b, cwd),
     };
     expect(findBaseSha(candidates, head, deps)).toEqual({ kind: "fallback" });
     expect(findAnchorAheadOfHead(candidates, head, deps)).toBeUndefined();
@@ -1533,5 +1537,98 @@ describe("Git input security", () => {
     }
     expect(getRemoteUrl("origin", cwd)).toBe("https://example.com/repo.git");
     expect(commitExists("0".repeat(40), cwd)).toBe(false);
+  });
+});
+
+describe("shallow clone fetch limits", () => {
+  const originalPath = process.env.PATH;
+  const cleanups: string[] = [];
+
+  afterEach(() => {
+    setFetchDeadline(null);
+    process.env.PATH = originalPath;
+    for (const dir of cleanups.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function createDeepShallowClone(commitCount: number) {
+    const origin = mkdtempSync(join(tmpdir(), "linear-release-deep-origin-"));
+    runGit("init --bare -b main", origin);
+    const source = mkdtempSync(join(tmpdir(), "linear-release-deep-source-"));
+    runGit("init -b main", source);
+    runGit('config user.email "test@example.com"', source);
+    runGit('config user.name "Test User"', source);
+    let stream = "";
+    for (let i = 1; i <= commitCount; i++) {
+      stream += `commit refs/heads/main\ncommitter Test User <test@example.com> ${1_700_000_000 + i} +0000\ndata 2\nc${i % 10}\n`;
+      stream += `M 644 inline f.txt\ndata ${String(i).length}\n${i}\n\n`;
+    }
+    execSync("git fast-import --quiet", { cwd: source, input: stream });
+    runGit(`push ${origin} main`, source);
+    const shallow = mkdtempSync(join(tmpdir(), "linear-release-deep-shallow-"));
+    runGit(`clone --depth 1 file://${origin} ${shallow}`, tmpdir());
+    cleanups.push(origin, source, shallow);
+    return { cwd: shallow, source };
+  }
+
+  function installFetchShim(sleepFetch: boolean): string {
+    const realGit = execSync("command -v git", { encoding: "utf8", shell: "/bin/sh" }).trim();
+    const dir = mkdtempSync(join(tmpdir(), "linear-release-git-shim-"));
+    cleanups.push(dir);
+    const log = join(dir, "fetch.log");
+    // exec makes the killed process the sleeper itself, so no grandchild keeps the stderr pipe open.
+    const script = `#!/bin/sh
+if [ "$1" = "fetch" ]; then
+  echo "$@" >> "${log}"
+  ${sleepFetch ? "exec sleep 10" : ""}
+fi
+exec "${realGit}" "$@"
+`;
+    writeFileSync(join(dir, "git"), script);
+    chmodSync(join(dir, "git"), 0o755);
+    process.env.PATH = `${dir}:${originalPath}`;
+    return log;
+  }
+
+  const fetchCount = (log: string) => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0);
+
+  it("stops at the first timed-out deepen fetch instead of escalating", () => {
+    const repo = createShallowCloneRepo();
+    cleanups.push(repo.cwd, repo.origin, repo.source);
+    const log = installFetchShim(true);
+    setFetchDeadline(Date.now() + 1500);
+
+    let thrown: unknown;
+    try {
+      ensureCommitAvailable(repo.commits.first, repo.cwd);
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect(thrown).toBeInstanceOf(GitFetchTimeoutError);
+    expect((thrown as Error).message).toContain("git fetch --deepen=200 origin");
+    expect((thrown as Error).message).toMatch(/timed out after \d+m?s\. Raise --timeout/);
+    expect(fetchCount(log)).toBe(1);
+  });
+
+  it("does not start a fetch once the --timeout budget is spent", () => {
+    const repo = createShallowCloneRepo();
+    cleanups.push(repo.cwd, repo.origin, repo.source);
+    const log = installFetchShim(false);
+    setFetchDeadline(Date.now() - 1);
+
+    expect(() => ensureCommitAvailable(repo.commits.first, repo.cwd)).toThrow(GitFetchTimeoutError);
+    expect(fetchCount(log)).toBe(0);
+  });
+
+  it("does not unshallow a clone when the anchor is already an ancestor within the first deepen", () => {
+    const { cwd, source } = createDeepShallowClone(210);
+    const head = runGit("rev-parse HEAD", cwd);
+    const anchor = runGit("rev-parse HEAD~3", source);
+
+    expect(isBehindAnchor(head, anchor, cwd)).toBe(false);
+    expect(runGit("rev-parse --is-shallow-repository", cwd)).toBe("true");
+    expect(commitExists(anchor, cwd)).toBe(true);
   });
 });
