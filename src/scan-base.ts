@@ -79,8 +79,9 @@ export function selectAutomaticScanBase(
   };
 }
 
-export type AnchorComparisonDeps = FindBaseShaDeps & {
+export type AnchorComparisonDeps = {
   isAncestor: (sha: string, headSha: string) => boolean;
+  isBehindAnchor: (headSha: string, anchorSha: string) => boolean;
 };
 
 /**
@@ -121,7 +122,7 @@ function anchorIfAheadOfHead(anchorSha: string, headSha: string, deps: AnchorCom
   if (deps.isAncestor(anchorSha, headSha)) {
     return undefined;
   }
-  return deps.verifyAncestorReachable(headSha, anchorSha) ? anchorSha : undefined;
+  return deps.isBehindAnchor(headSha, anchorSha) ? anchorSha : undefined;
 }
 
 export function assertBaseRefIsAncestor(

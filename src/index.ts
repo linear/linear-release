@@ -8,7 +8,10 @@ import {
   getCurrentGitInfo,
   getRemoteUrl,
   isAncestor,
+  GitFetchTimeoutError,
+  isBehindAnchor,
   resolveCommitRef,
+  setFetchDeadline,
   verifyAncestorReachable,
 } from "./git";
 import {
@@ -309,7 +312,7 @@ async function syncCommand(): Promise<{
   const anchorAheadOfHead = findAnchorAheadOfHead(
     recentReleases,
     currentCommit.commit,
-    { isAncestor, verifyAncestorReachable },
+    { isAncestor, isBehindAnchor },
     releaseVersion,
   );
   if (anchorAheadOfHead) {
@@ -318,7 +321,7 @@ async function syncCommand(): Promise<{
     );
   }
 
-  const scanBase = getScanBase(recentReleases, currentCommit.commit, releaseVersion);
+  const scanBase = getScanBase(recentReleases, currentCommit.commit, releaseVersion, anchorAheadOfHead);
   let latestSha = scanBase.sha;
   let inspectingOnlyCurrentCommit = false;
 
@@ -332,6 +335,9 @@ async function syncCommand(): Promise<{
     try {
       ensureCommitAvailable(latestSha);
     } catch (error) {
+      if (error instanceof GitFetchTimeoutError) {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       warn(
         `Could not make sha ${latestSha} available in local git history; falling back to current commit only. ${message}`,
@@ -587,12 +593,20 @@ async function getRecentReleases(): Promise<Release[]> {
   return response.data.recentReleasesByAccessKey;
 }
 
-function getScanBase(candidates: Release[], currentSha: string, syncingVersion?: string): ScanBase {
+function getScanBase(
+  candidates: Release[],
+  currentSha: string,
+  syncingVersion?: string,
+  anchorAheadOfHead?: string,
+): ScanBase {
   if (baseRef) {
     let resolvedSha: string;
     try {
       resolvedSha = resolveCommitRef(baseRef);
     } catch (e) {
+      if (e instanceof GitFetchTimeoutError) {
+        throw e;
+      }
       const detail = e instanceof Error ? e.message : String(e);
       throw new Error(`Invalid --base-ref: ${detail}`);
     }
@@ -603,7 +617,8 @@ function getScanBase(candidates: Release[], currentSha: string, syncingVersion?:
   const scanBase = selectAutomaticScanBase(
     candidates,
     currentSha,
-    { verifyAncestorReachable },
+    // Already proven not to be an ancestor of HEAD; re-checking it would deepen the clone again.
+    { verifyAncestorReachable: (sha, headSha) => sha !== anchorAheadOfHead && verifyAncestorReachable(sha, headSha) },
     undefined,
     syncingVersion,
   );
@@ -877,6 +892,7 @@ const timeout = setTimeout(() => {
   process.exit(1);
 }, timeoutMs);
 timeout.unref();
+setFetchDeadline(Date.now() + timeoutMs);
 
 main()
   .catch((e) => {

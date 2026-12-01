@@ -438,24 +438,24 @@ describe("findAnchorAheadOfHead", () => {
     return { id: "release-id", name: "release", createdAt: "2026-01-01T00:00:00.000Z", commitSha };
   }
 
-  function deps(overrides: { isAncestor?: boolean; verifyAncestorReachable?: boolean }) {
+  function deps(overrides: { isAncestor?: boolean; isBehindAnchor?: boolean }) {
     return {
       isAncestor: vi.fn().mockReturnValue(overrides.isAncestor ?? false),
-      verifyAncestorReachable: vi.fn().mockReturnValue(overrides.verifyAncestorReachable ?? false),
+      isBehindAnchor: vi.fn().mockReturnValue(overrides.isBehindAnchor ?? false),
     };
   }
 
   it("returns the anchor when HEAD is strictly behind it", () => {
-    const d = deps({ isAncestor: false, verifyAncestorReachable: true });
+    const d = deps({ isAncestor: false, isBehindAnchor: true });
     expect(findAnchorAheadOfHead([release(anchor)], head, d)).toBe(anchor);
     expect(d.isAncestor).toHaveBeenCalledWith(anchor, head);
-    expect(d.verifyAncestorReachable).toHaveBeenCalledWith(head, anchor);
+    expect(d.isBehindAnchor).toHaveBeenCalledWith(head, anchor);
   });
 
   it("returns undefined when the anchor is an ancestor of HEAD, without the reachability walk", () => {
     const d = deps({ isAncestor: true });
     expect(findAnchorAheadOfHead([release(anchor)], head, d)).toBeUndefined();
-    expect(d.verifyAncestorReachable).not.toHaveBeenCalled();
+    expect(d.isBehindAnchor).not.toHaveBeenCalled();
   });
 
   it("returns undefined when HEAD equals the anchor", () => {
@@ -474,7 +474,7 @@ describe("findAnchorAheadOfHead", () => {
 
   it("compares against the first candidate with a commit SHA", () => {
     const older = "c".repeat(40);
-    const d = deps({ isAncestor: false, verifyAncestorReachable: true });
+    const d = deps({ isAncestor: false, isBehindAnchor: true });
     expect(findAnchorAheadOfHead([release(undefined), release(anchor), release(older)], head, d)).toBe(anchor);
     expect(d.isAncestor).toHaveBeenCalledWith(anchor, head);
   });
@@ -485,7 +485,7 @@ describe("findAnchorAheadOfHead", () => {
     const hotfix = "d".repeat(40);
     const d = {
       isAncestor: vi.fn().mockReturnValue(false),
-      verifyAncestorReachable: vi.fn((sha: string, headSha: string) => headSha === anchor),
+      isBehindAnchor: vi.fn((headSha: string, anchorSha: string) => anchorSha === anchor),
     };
     const candidates = [
       { ...release(hotfix), version: "hotfix-1" },
@@ -500,18 +500,18 @@ describe("findAnchorAheadOfHead", () => {
     const newer = "d".repeat(40);
     const d = {
       isAncestor: vi.fn((sha: string) => sha === anchor),
-      verifyAncestorReachable: vi.fn().mockReturnValue(true),
+      isBehindAnchor: vi.fn().mockReturnValue(true),
     };
     const candidates = [
       { ...release(newer), version: "other" },
       { ...release(anchor), version: "v1.2.3" },
     ];
     expect(findAnchorAheadOfHead(candidates, head, d, "v1.2.3")).toBeUndefined();
-    expect(d.verifyAncestorReachable).not.toHaveBeenCalled();
+    expect(d.isBehindAnchor).not.toHaveBeenCalled();
   });
 
   it("falls back to the newest anchor when no candidate carries the syncing version", () => {
-    const d = deps({ isAncestor: false, verifyAncestorReachable: true });
+    const d = deps({ isAncestor: false, isBehindAnchor: true });
     expect(findAnchorAheadOfHead([release(anchor)], head, d, "v9.9.9")).toBe(anchor);
   });
 });
