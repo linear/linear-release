@@ -21,7 +21,7 @@ import {
   shouldCreateReleaseForScan,
 } from "./scan-base";
 import { scanCommits } from "./scan";
-import { getEffectiveSubject } from "./extractors";
+import { EMPTY_SYNC_COUNTS, getSyncCounts, ReleaseSummary, reportNoReferencesFound, SyncResult } from "./sync-result";
 import {
   Release,
   AccessKeyPipelineSettingsResponse,
@@ -268,12 +268,7 @@ async function apiRequest<T>(query: string, variables?: Record<string, unknown>)
   return withRetry(() => linearClient.client.rawRequest(query, variables)) as Promise<T>;
 }
 
-const TROUBLESHOOTING_URL = "https://github.com/linear/linear-release#troubleshooting";
-
-async function syncCommand(): Promise<{
-  release: { id: string; name: string; version?: string; url?: string } | null;
-  unreferencedCommitCount: number;
-} | null> {
+async function syncCommand(): Promise<SyncResult> {
   logEnvironmentSummary();
 
   const repoInfo = resolveRepoInfo(parseRepoUrl(getRemoteUrl()));
@@ -403,7 +398,7 @@ async function syncCommand(): Promise<{
         : "No commits found in the computed range";
     if (!shouldCreateReleaseForScan(commits.length, scanBase)) {
       info(`${reason}. Skipping release creation.`);
-      return null;
+      return { release: null, ...EMPTY_SYNC_COUNTS };
     }
     info(`${reason}. Syncing release anyway because --base-ref was provided to establish the baseline.`);
   }
@@ -411,11 +406,12 @@ async function syncCommand(): Promise<{
   // git log returns newest-first; scanCommits needs chronological (oldest-first) for last-write-wins
   commits.reverse();
 
-  const { issueReferences, revertedIssueReferences, prNumbers, unreferencedCommits, debugSink } = scanCommits(commits, {
+  const scanResult = scanCommits(commits, {
     includePaths: effectiveIncludePaths,
     includeSubjects,
     issuePattern,
   });
+  const { issueReferences, revertedIssueReferences, prNumbers, debugSink } = scanResult;
 
   verbose(`Debug sink: ${JSON.stringify(debugSink, null, 2)}`);
 
@@ -423,20 +419,8 @@ async function syncCommand(): Promise<{
     info(`Reverted issue keys: ${revertedIssueReferences.map((f) => f.identifier).join(", ")}`);
   }
 
-  const unreferencedCommitCount = unreferencedCommits.length;
-  if (
-    unreferencedCommitCount > 0 &&
-    issueReferences.length === 0 &&
-    revertedIssueReferences.length === 0 &&
-    prNumbers.length === 0
-  ) {
-    warn(
-      `${unreferencedCommitCount} ${pluralize(unreferencedCommitCount, "commit")} in range had no issue ID, branch reference or PR/MR reference, so no issues were linked. If you use GitLab fast-forward merges or a custom merge commit template, issues linked only through MR descriptions can't be detected. See ${TROUBLESHOOTING_URL}`,
-    );
-    for (const commit of unreferencedCommits) {
-      verbose(`No reference found in commit ${commit.sha.slice(0, 7)}: ${getEffectiveSubject(commit.message)}`);
-    }
-  }
+  const counts = getSyncCounts(scanResult);
+  reportNoReferencesFound(counts, repoInfo?.provider);
 
   const issueIds = issueReferences.map((f) => f.identifier);
   const parts: string[] = [];
@@ -450,7 +434,7 @@ async function syncCommand(): Promise<{
     info(
       `[dry-run] Would sync release ${targetName} (${versionPart}): ${scanned}${formatDescriptionSummary(releaseDescription)}${formatLinkSummary(links)}${formatDocumentsSummary(documents)}${formatReleaseNotesSummary(releaseNotes)}`,
     );
-    return { release: null, unreferencedCommitCount };
+    return { release: null, ...counts };
   }
 
   const release = await syncRelease(
@@ -481,7 +465,7 @@ async function syncCommand(): Promise<{
       version: release.version,
       url: release.url,
     },
-    unreferencedCommitCount,
+    ...counts,
   };
 }
 
@@ -865,10 +849,7 @@ async function updateReleaseByPipeline(options: {
 async function main() {
   assertGitAvailable();
 
-  let result: {
-    release: { id: string; name: string; version?: string; url?: string } | null;
-    unreferencedCommitCount?: number;
-  } | null = null;
+  let result: SyncResult | { release: ReleaseSummary } | null = null;
 
   switch (command) {
     case "sync":

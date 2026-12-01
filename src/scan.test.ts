@@ -366,5 +366,36 @@ describe("scanCommits", () => {
       const result = scanCommits(commits, { includeSubjects: "^feat" });
       expect(result.unreferencedCommits.map((c) => c.sha)).toEqual(["b"]);
     });
+
+    const noReferenceLogs = (verbose: { mock: { calls: unknown[][] } }) =>
+      verbose.mock.calls.map(([message]) => String(message)).filter((m) => m.startsWith("No reference found"));
+
+    it("logs unreferenced commits at verbose level even when other commits have references", () => {
+      const verbose = vi.spyOn(log, "verbose").mockImplementation(() => {});
+      const commits: CommitContext[] = [
+        { sha: "1111111aaaa", message: "Fixes ENG-123" },
+        { sha: "2222222bbbb", message: "Add charlie file" },
+        { sha: "3333333cccc", message: "Merge branch 'feature' into 'main'\n\nSee merge request group/project!42" },
+        { sha: "4444444dddd", message: "Update docs\n\nLonger body" },
+      ];
+
+      scanCommits(commits, {});
+
+      expect(noReferenceLogs(verbose)).toEqual([
+        "No reference found in commit 2222222: Add charlie file",
+        "No reference found in commit 4444444: Update docs",
+      ]);
+      verbose.mockRestore();
+    });
+
+    it("keeps the full subject, including Revert prefixes, in the verbose log", () => {
+      const verbose = vi.spyOn(log, "verbose").mockImplementation(() => {});
+      const commits: CommitContext[] = [{ sha: "5555555eeee", message: 'Revert "Add charlie file"' }];
+
+      scanCommits(commits, {});
+
+      expect(noReferenceLogs(verbose)).toEqual(['No reference found in commit 5555555: Revert "Add charlie file"']);
+      verbose.mockRestore();
+    });
   });
 });

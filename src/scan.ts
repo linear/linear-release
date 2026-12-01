@@ -2,6 +2,7 @@ import {
   extractLinearIssueIdentifiersForCommit,
   extractPullRequestNumbersForCommit,
   extractRevertedIssueIdentifiersForCommit,
+  getCommitSubject,
   getEffectiveSubject,
 } from "./extractors";
 import { verbose, warn } from "./log";
@@ -122,6 +123,7 @@ export function scanCommits(
 
     if (!hasReference) {
       unreferencedCommits.push(commit);
+      verbose(`No reference found in commit ${commit.sha.slice(0, 7)}: ${getCommitSubject(commit.message)}`);
     }
   }
 

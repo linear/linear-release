@@ -201,12 +201,21 @@ Use `--json` to get structured output for scripting.
 
 ```bash
 linear-release sync --json
-# => {"release":{"id":"...","name":"Release 1.2.0","version":"1.2.0","url":"https://linear.app/..."},"unreferencedCommitCount":0}
+# => {"release":{"id":"...","name":"Release 1.2.0","version":"1.2.0","url":"https://linear.app/..."},"scannedCommitCount":6,"issueCount":2,"revertedIssueCount":0,"pullRequestCount":1}
 ```
 
-When no release is created (e.g. no commits found), `--json` outputs `{"release":null}`.
+When no release is created or changed, `release` is `null`. `complete` and `update` then output `{"release":null}`. `sync` keeps the same shape: under `--dry-run` it reports the counts it would sync, and when no commits are found it outputs `{"release":null,"scannedCommitCount":0,"issueCount":0,"revertedIssueCount":0,"pullRequestCount":0}`.
 
-For `sync`, `unreferencedCommitCount` is the number of scanned commits with no detectable issue ID, branch reference or PR/MR reference. CI can use it to alert when a sync links nothing (see [Troubleshooting](#troubleshooting)).
+`sync` always reports these counts:
+
+| Field                | Description                                                                  |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `scannedCommitCount` | Commits inspected after `--include-paths` and `--include-subjects` filtering |
+| `issueCount`         | Issues linked to the release                                                 |
+| `revertedIssueCount` | Issues unlinked because their latest commit in the range reverted them       |
+| `pullRequestCount`   | Pull request / merge request numbers found in the range                      |
+
+To alert when a sync scanned commits but linked nothing, check for `scannedCommitCount > 0` with `issueCount`, `revertedIssueCount` and `pullRequestCount` all `0` (see [Troubleshooting](#troubleshooting)).
 
 ### Log Levels
 
@@ -355,14 +364,15 @@ When `--base-ref` is provided, it overrides automatic base selection for that ru
 ## Troubleshooting
 
 - **Unexpected release was updated/completed**: pass `--release-version` explicitly so the command does not target the latest started/planned release.
-- **No release created by `sync`**: without `--base-ref`, if no commits match the computed range (or path filters), `sync` returns `{"release":null}`.
+- **No release created by `sync`**: without `--base-ref`, if no commits match the computed range (or path filters), `sync --json` returns `"release":null` with all counts at `0`.
 - **Need to backfill the first release, migrate rewritten history, or override the inferred range**: run `sync` with `--base-ref=<ref>` to set an explicit scan base.
 - **Stage update fails**: `--stage` matches first by exact name, then case-insensitively with dashes and underscores treated as spaces. If multiple stages normalize to the same value, pass the exact stage name to disambiguate.
 - **`sync --release-version` fails because the matching release is archived**: restore the archived release in Linear before re-syncing.
 - **Operation timed out**: the CLI aborts after 60 seconds by default. For large repositories or slow networks, increase the limit with `--timeout=120`.
 - **`git` not on PATH**: the CLI shells out to `git`. Install it in your CI image (e.g. `apt-get install -y git` on Debian/Ubuntu).
 - **No `.git` directory found**: the CLI must run inside a full clone. On GitLab CI, set `GIT_STRATEGY: clone` (not `none` or `empty`) and `GIT_DEPTH: 0` on the linear-release job.
-- **GitLab MR numbers are not linked**: linear-release reads the `See merge request <group>/<project>!N` trailer that GitLab adds to merge commits. Projects configured with `merge_method: fast-forward` produce no merge commit and no trailer, so the MR number cannot be recovered from the message. The same applies to custom merge commit templates that omit `%{reference}`. When no commit in the range has a detectable reference, `sync` prints a warning and reports the count as `unreferencedCommitCount` in `--json` output. To still link the change to its Linear issue, include the identifier in the branch name (e.g. `username/eng-123-add-feature`) or in the commit message with a magic word (e.g. `Fixes ENG-123`).
+- **GitLab MR numbers are not linked**: linear-release reads the `See merge request <group>/<project>!N` trailer that GitLab adds to merge commits. Projects configured with `merge_method: fast-forward` produce no merge commit and no trailer, so the MR number cannot be recovered from the message. The same applies to custom merge commit templates that omit `%{reference}`. On GitLab, when no scanned commit has a detectable reference, `sync` prints a warning. To still link the change to its Linear issue, include the identifier in the branch name (e.g. `username/eng-123-add-feature`) or in the commit message with a magic word (e.g. `Fixes ENG-123`).
+- **`sync` links no issues**: run with `--verbose` to list each scanned commit that had no issue ID, branch reference or PR/MR reference. To link those changes, include the issue identifier in the branch name or commit message as described above.
 - **Binary fails to start with "not found" or loader errors**: the prebuilt binary is glibc-linked and will not run on Alpine/musl images. Switch to a Debian/Ubuntu base (`debian:bookworm-slim`, `ubuntu:24.04`).
 
 ## License
