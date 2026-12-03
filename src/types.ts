@@ -104,6 +104,7 @@ export type PullRequestSource = {
   sha: string;
   number: number;
   value: string; // The commit message containing the PR reference
+  source?: "github_api"; // Set when GitHub, not the commit message, named the PR
 };
 
 export type DebugSink = {
