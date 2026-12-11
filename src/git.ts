@@ -612,7 +612,8 @@ function mergeDeliversToPaths(commit: CommitContext, pathspecArgs: string[], cwd
     return true;
   }
   try {
-    execFileSync("git", ["diff", "--quiet", parents[0]!, commit.sha, ...pathspecArgs], {
+    // Plumbing compares object IDs only; porcelain `git diff` reads file contents, which a blobless clone fetches.
+    execFileSync("git", ["diff-tree", "-r", "--quiet", parents[0]!, commit.sha, ...pathspecArgs], {
       cwd,
       stdio: ["ignore", "ignore", "pipe"],
     });

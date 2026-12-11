@@ -1245,6 +1245,32 @@ describe("merge commit handling", () => {
       expect(branchNames).toContain("feat/ABC-1-stale");
       expect(branchNames).not.toContain("feat/XYZ-2-impl");
     });
+
+    it("checks merges in a blobless clone without fetching file contents", async () => {
+      const clone = mkdtempSync(join(tmpdir(), "linear-release-blobless-"));
+      runGit("config uploadpack.allowFilter true", repo.cwd);
+      runGit(`clone --filter=blob:none file://${repo.cwd} ${clone}`, tmpdir());
+      const countMissingObjects = () =>
+        runGit("rev-list --objects --all --missing=print", clone)
+          .split("\n")
+          .filter((line) => line.startsWith("?")).length;
+      const missingBefore = countMissingObjects();
+
+      try {
+        const result = await getCommitContextsBetweenShas(repo.commits.base, repo.commits.subjectMerge, {
+          includePaths: ["app-b/**"],
+          cwd: clone,
+        });
+
+        const branchNames = result.map((c) => c.branchName).filter((b): b is string => !!b);
+        expect(branchNames).not.toContain("feat/ABC-1-stale");
+        expect(branchNames).toContain("feat/XYZ-2-impl");
+        expect(missingBefore).toBeGreaterThan(0);
+        expect(countMissingObjects()).toBe(missingBefore);
+      } finally {
+        rmSync(clone, { recursive: true, force: true });
+      }
+    });
   });
 
   describe("getCommitContextsBetweenShas with branch refs decorating interior commits", () => {
