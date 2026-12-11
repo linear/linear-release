@@ -66,11 +66,14 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
+      filter: blob:none
 
   - uses: linear/linear-release-action@v0
     with:
       access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
 ```
+
+`fetch-depth: 0` with `filter: blob:none` keeps the full commit history Linear Release needs while fetching file contents only on demand.
 
 ### Other CI platforms
 
