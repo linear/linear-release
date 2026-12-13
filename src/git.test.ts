@@ -1517,7 +1517,7 @@ describe("Git input security", () => {
     expect(existsSync(join(cwd, marker))).toBe(false);
   });
 
-  it.each(["", "HEAD", "--help", "abcdef", "a".repeat(41), "$(touch injected)", "abcdefg"])(
+  it.each(["", "HEAD", "--help", "abcdef", "a".repeat(65), "$(touch injected)", "abcdefg"])(
     "rejects invalid SHAs before starting Git or fetching: %s",
     (invalid) => {
       const exec = vi.spyOn(childProcess, "execSync");
@@ -1563,6 +1563,56 @@ describe("Git input security", () => {
     }
     expect(getRemoteUrl("origin", cwd)).toBe("https://example.com/repo.git");
     expect(commitExists("0".repeat(40), cwd)).toBe(false);
+  });
+});
+
+describe("SHA-256 repositories", () => {
+  let cwd: string;
+  let first: string;
+  let mainCommit: string;
+  let featureCommit: string;
+  let merge: string;
+  const git = (args: string[]) =>
+    childProcess
+      .execFileSync(
+        "git",
+        ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args],
+        { cwd, encoding: "utf8", stdio: "pipe" },
+      )
+      .trim();
+
+  beforeAll(() => {
+    cwd = mkdtempSync(join(tmpdir(), "linear-release-sha256-"));
+    git(["init", "--object-format=sha256", "-b", "main"]);
+    git(["commit", "--allow-empty", "-m", "Initial"]);
+    first = git(["rev-parse", "HEAD"]);
+    git(["checkout", "-b", "feature"]);
+    git(["commit", "--allow-empty", "-m", "Fix login LIN-123"]);
+    featureCommit = git(["rev-parse", "HEAD"]);
+    git(["checkout", "main"]);
+    git(["commit", "--allow-empty", "-m", "Update docs"]);
+    mainCommit = git(["rev-parse", "HEAD"]);
+    git(["merge", "--no-ff", "feature", "-m", "Merge branch 'feature'"]);
+    merge = git(["rev-parse", "HEAD"]);
+  });
+
+  afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+
+  it("accepts full and abbreviated 64-hex commit IDs", () => {
+    expect(merge).toMatch(/^[0-9a-f]{64}$/);
+    for (const sha of [merge, merge.slice(0, 7), merge.slice(0, 50)]) {
+      expect(commitExists(sha, cwd)).toBe(true);
+      expect(isAncestor(first, sha, cwd)).toBe(true);
+      expect(() => ensureCommitAvailable(sha, cwd)).not.toThrow();
+    }
+    expect(getCommitParents(merge, cwd)).toEqual([mainCommit, featureCommit]);
+  });
+
+  it("reads the commits between two 64-hex IDs, including merge parents", async () => {
+    const commits = await getCommitContextsBetweenShas(first, merge, { cwd });
+    expect(commits.map((c) => c.sha).sort()).toEqual([mainCommit, featureCommit, merge].sort());
+    const mergeContext = commits.find((c) => c.sha === merge);
+    expect(mergeContext?.parents).toEqual([mainCommit, featureCommit]);
   });
 });
 

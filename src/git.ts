@@ -3,7 +3,9 @@ import { ConfigurationError } from "./provider";
 import type { CommitContext, GitInfo } from "./types";
 import { error as logError, verbose, warn } from "./log";
 
-const SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
+// Full IDs are 40 hex (SHA-1) or 64 hex (SHA-256 repositories); abbreviations can be any length in between.
+const SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
+const FULL_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 /** Preserves a leading "!" while cleaning the path for use as a git pathspec. */
 export function normalizePathspec(pattern: string): string {
@@ -176,7 +178,7 @@ export function getCommitParents(sha: string, cwd: string = process.cwd()): stri
       stdio: ["ignore", "pipe", "ignore"],
       encoding: "utf8",
     }).trim();
-    return out ? out.split(" ").filter((p) => /^[0-9a-f]{40}$/i.test(p)) : [];
+    return out ? out.split(" ").filter((p) => FULL_SHA_PATTERN.test(p)) : [];
   } catch {
     return [];
   }
@@ -475,12 +477,12 @@ function parseCommitChunk(chunk: string, detectBranchRefs: boolean): CommitConte
   // extractors can tell the title from the body and skip nested commit blocks.
   const message = (rawMessage ?? "").trim().replace(/[ \t]+/g, " ");
   // %P is the parent SHAs, space-separated and empty for a root commit. Keep only
-  // full 40-char hashes so a root commit yields [] rather than [""], letting
+  // full hashes so a root commit yields [] rather than [""], letting
   // parents.length reliably tell a merge (2+) from a normal commit (1).
   const parents = (rawParents ?? "")
     .trim()
     .split(/\s+/)
-    .filter((p) => /^[0-9a-f]{40}$/i.test(p));
+    .filter((p) => FULL_SHA_PATTERN.test(p));
   const isMerge = parents.length >= 2;
   const branchName =
     extractBranchNameFromMergeMessage(message) ??
