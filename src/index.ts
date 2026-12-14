@@ -31,6 +31,7 @@ import {
   AccessKeySyncReleaseResponse,
   AccessKeyCompleteReleaseResponse,
   AccessKeyUpdateByPipelineResponse,
+  CommitContext,
   DebugSink,
   IssueReference,
   ResolvedRepoInfo,
@@ -46,6 +47,7 @@ import {
 import { error, info, setJsonMode, setLogLevel, setStderr, verbose, warn } from "./log";
 import { pluralize } from "./util";
 import { buildUserAgent } from "./user-agent";
+import { commitsNeedingPullRequestLookup, findMergedPullRequests } from "./github";
 import { withRetry } from "./retry";
 import { getCliVersion } from "./version";
 import { ConfigurationError, parseRepoUrl, resolveRepoInfo } from "./provider";
@@ -76,6 +78,7 @@ Options:
   --include-subjects=<regex> Filter commits whose subject (first line) matches the regex
   --no-branch-ref-detection  Disable issue detection from Git branch pointers; preserve issue keys and source branches recorded in commit messages
   --issue-pattern=<regex>    Extract issue IDs captured by group 1 from commit subjects (e.g. "\\[([A-Z]+-\\d+)\\]")
+  --github-pr-lookup         Ask GitHub which merged pull requests contain the scanned commits (needs GITHUB_TOKEN); finds pull requests merged by fast-forward or rebase
   --link <URL|Label=URL>       Add a link to the targeted release (repeatable)
   --document <Title=content> Attach a document to the release (repeatable, Title required)
   --document-file <[Title=]path> Attach a document from a file (title inferred from basename if omitted; "-" for stdin requires Title=-; repeatable)
@@ -138,6 +141,7 @@ const {
   includeSubjects,
   issuePattern,
   detectBranchRefs,
+  githubPrLookup,
   links,
   documents: documentSpecs,
   releaseNotes: releaseNotesSpec,
@@ -268,6 +272,52 @@ linearClient.client.setHeader("User-Agent", buildUserAgent());
 
 async function apiRequest<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
   return withRetry(() => linearClient.client.rawRequest(query, variables)) as Promise<T>;
+}
+
+/**
+ * Adds the merged pull requests GitHub records for scanned commits whose messages
+ * name none. A failed lookup is a warning: the release still syncs with what the
+ * commit messages name.
+ */
+async function addPullRequestsFromGithub(
+  commits: CommitContext[],
+  prNumbers: number[],
+  debugSink: DebugSink,
+  repoInfo: ResolvedRepoInfo | null,
+): Promise<number[]> {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (!token) {
+    throw new Error("--github-pr-lookup needs a GitHub token in GITHUB_TOKEN");
+  }
+  if (!repoInfo) {
+    throw new Error("--github-pr-lookup needs the repository from the git remote");
+  }
+  const shas = commitsNeedingPullRequestLookup(commits, debugSink.inspectedShas);
+  if (shas.length === 0) {
+    return prNumbers;
+  }
+  let found: Map<string, number[]>;
+  try {
+    found = await findMergedPullRequests(shas, { repoInfo, token });
+  } catch (err) {
+    warn(
+      `GitHub pull request lookup failed; using only pull requests named in commit messages: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return prNumbers;
+  }
+  const all = new Set(prNumbers);
+  for (const sha of shas) {
+    for (const number of found.get(sha) ?? []) {
+      if (all.has(number)) continue;
+      all.add(number);
+      debugSink.pullRequests.push({ sha, number, value: `merged pull request #${number}`, source: "github_api" });
+      verbose(`GitHub: commit ${sha} is in merged pull request #${number}`);
+    }
+  }
+  info(
+    `GitHub lookup: ${shas.length} ${pluralize(shas.length, "commit")} without a pull request in the message, ${all.size - prNumbers.length} more ${pluralize(all.size - prNumbers.length, "pull request")} found`,
+  );
+  return [...all];
 }
 
 async function syncCommand(): Promise<{
@@ -413,11 +463,20 @@ async function syncCommand(): Promise<{
   // git log returns newest-first; scanCommits needs chronological (oldest-first) for last-write-wins
   commits.reverse();
 
-  const { issueReferences, revertedIssueReferences, prNumbers, debugSink } = scanCommits(commits, {
+  const {
+    issueReferences,
+    revertedIssueReferences,
+    prNumbers: messagePrNumbers,
+    debugSink,
+  } = scanCommits(commits, {
     includePaths: effectiveIncludePaths,
     includeSubjects,
     issuePattern,
   });
+
+  const prNumbers = githubPrLookup
+    ? await addPullRequestsFromGithub(commits, messagePrNumbers, debugSink, repoInfo)
+    : messagePrNumbers;
 
   verbose(`Debug sink: ${JSON.stringify(debugSink, null, 2)}`);
 

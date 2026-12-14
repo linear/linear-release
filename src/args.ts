@@ -30,6 +30,7 @@ export type ParsedCLIArgs = {
   includeSubjects: string | null;
   issuePattern: string | null;
   detectBranchRefs: boolean;
+  githubPrLookup: boolean;
   links: ReleaseLink[];
   documents: ReleaseDocumentSpec[];
   releaseNotes?: ReleaseNoteSpec;
@@ -139,6 +140,7 @@ export function parseCLIArgs(argv: string[]): ParsedCLIArgs {
       "include-subjects": { type: "string" },
       "issue-pattern": { type: "string" },
       "no-branch-ref-detection": { type: "boolean", default: false },
+      "github-pr-lookup": { type: "boolean", default: false },
       link: { type: "string", multiple: true },
       document: { type: "string", multiple: true },
       "document-file": { type: "string", multiple: true },
@@ -252,6 +254,7 @@ export function parseCLIArgs(argv: string[]): ParsedCLIArgs {
     includeSubjects,
     issuePattern,
     detectBranchRefs: !values["no-branch-ref-detection"],
+    githubPrLookup: values["github-pr-lookup"] ?? false,
     links,
     documents,
     releaseNotes,

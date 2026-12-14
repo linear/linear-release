@@ -161,6 +161,7 @@ linear-release update --stage="in review" --description="Highlights and rollout 
 | --------------------- | -------- | ---------------------------------------------------------------- |
 | `LINEAR_ACCESS_KEY`   | Yes      | Pipeline access key from Linear                                  |
 | `LINEAR_VCS_PROVIDER` | No       | Override VCS provider detection: `github`, `gitlab`, `bitbucket` |
+| `GITHUB_TOKEN`        | No       | GitHub token for `--github-pr-lookup` (`GH_TOKEN` also works)    |
 
 The provider is detected from the remote hostname, or on GitLab CI from the job environment. Set `LINEAR_VCS_PROVIDER` when neither identifies the host (e.g. self-hosted GitHub Enterprise on a custom domain). When the provider can't be determined, `sync` exits with code `2` before syncing anything.
 
@@ -176,6 +177,7 @@ The provider is detected from the remote hostname, or on GitLab CI from the job 
 | `--include-subjects`        | `sync`                       | Filter commits whose subject (first line) matches a regex                                                                                                                                                                                                            |
 | `--issue-pattern`           | `sync`                       | Extract issue identifiers captured by group 1 from commit subjects                                                                                                                                                                                                   |
 | `--no-branch-ref-detection` | `sync`                       | Disable issue attribution from Git branch refs; keep commit-message and PR/MR detection                                                                                                                                                                              |
+| `--github-pr-lookup`        | `sync`                       | Ask GitHub which merged pull requests contain the scanned commits whose messages name none, so pull requests merged by fast-forward or rebase are found. Needs `GITHUB_TOKEN`.                                                                                       |
 | `--link`                    | `sync`, `complete`, `update` | Add a link to the targeted release. Use `--link "https://example.com"` or `--link "Label=https://example.com"`; repeat the flag to add multiple links.                                                                                                               |
 | `--document`                | `sync`, `complete`, `update` | Attach a document. `--document "Title=...markdown..."`; repeat for multiple docs. Existing documents with the same title on the release are updated.                                                                                                                 |
 | `--document-file`           | `sync`, `complete`, `update` | Same as `--document` but reads the body from a file: `--document-file "Title=path/to/file.md"`. Use `-` to read from stdin.                                                                                                                                          |
@@ -287,6 +289,18 @@ Issue identifiers in commit messages, source branches recorded in merge messages
 
 This disables all attribution from branch refs, including legitimate fast-forward merges whose issue key exists only in the branch name. Those workflows need an issue identifier in the commit message or a PR/MR reference that Linear can resolve. Omitting the flag preserves existing behavior.
 
+### Look up pull requests on GitHub
+
+A commit message names its pull request only when GitHub writes a merge commit (`Merge pull request #42`) or a squash commit (`Title (#42)`). Pull requests merged by fast-forward or rebase leave plain commits, so their issues reach a release only if a commit message or branch names them.
+
+`--github-pr-lookup` asks GitHub instead. For each scanned commit whose message names no pull request, it looks up the merged pull requests that contain it (one GraphQL request per 50 commits) and sends those numbers with the rest. Linear then adds the issues linked to them, however they were linked.
+
+```bash
+GITHUB_TOKEN=... linear-release sync --github-pr-lookup
+```
+
+The token needs read access to the repository's pull requests; in GitHub Actions the workflow's `GITHUB_TOKEN` is enough. If the lookup fails, `sync` warns and syncs with the pull requests named in commit messages.
+
 ### Release Links
 
 `--link` attaches external URLs to the release — a GitHub release page, a CI run, a deployment dashboard.
@@ -335,7 +349,7 @@ linear-release sync --document "Deploy log=Deployed to production at $(date -u +
 1. **Fetches the latest release** from your Linear pipeline to determine the commit range
 2. **Scans commits** between the commit from the last release and the current commit
 3. **Extracts issue identifiers** from branch names and commit messages (e.g., `feat/ENG-123-add-feature`)
-4. **Detects pull/merge request numbers** from commit messages — GitHub `Title (#42)` / `Merge pull request #42`, and GitLab `See merge request <group>/<project>!42` trailers (emitted whenever a merge commit is created)
+4. **Detects pull/merge request numbers** from commit messages — GitHub `Title (#42)` / `Merge pull request #42`, and GitLab `See merge request <group>/<project>!42` trailers (emitted whenever a merge commit is created), and with `--github-pr-lookup`, from GitHub for commits whose messages name none
 5. **Syncs data to Linear** that adds issues and provided links to a newly created completed release (continuous pipelines) or the currently in-progress release (scheduled pipelines). PR/MR numbers are sent alongside the repository info, and Linear resolves them back to any issues linked to those PRs/MRs — so issues attached only via a PR/MR (not mentioned in a commit message or branch name) are still picked up.
 
 > [!NOTE]

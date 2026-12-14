@@ -139,6 +139,11 @@ describe("parseCLIArgs", () => {
     expect(parseCLIArgs(["sync", "--no-branch-ref-detection"]).detectBranchRefs).toBe(false);
   });
 
+  it("leaves the GitHub pull request lookup off unless asked", () => {
+    expect(parseCLIArgs([]).githubPrLookup).toBe(false);
+    expect(parseCLIArgs(["sync", "--github-pr-lookup"]).githubPrLookup).toBe(true);
+  });
+
   it("returns --issue-pattern as the raw pattern string", () => {
     expect(parseCLIArgs(["--issue-pattern", "\\[([A-Z]+-\\d+)\\]"]).issuePattern).toBe("\\[([A-Z]+-\\d+)\\]");
   });
