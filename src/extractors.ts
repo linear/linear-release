@@ -68,7 +68,7 @@ const COMMON_SUBJECT_PATTERNS: RegExp[] = [
  * patterns marks the start of user-authored footer content.
  */
 const SQUASH_BLOCK_MARKER = /^Squashed commit of the following:/i;
-const SQUASH_COMMIT_HEADER = /^commit [0-9a-f]{7,40}\b/i;
+const SQUASH_COMMIT_HEADER = /^commit [0-9a-f]{7,64}\b/i;
 const SQUASH_METADATA_HEADER = /^(?:Author|AuthorDate|Commit|CommitDate|Date|Merge):\s/i;
 
 function stripSquashBlock(message: string): string {

@@ -787,6 +787,18 @@ describe("squash sub-commit blocks", () => {
   // feature branch. Those references describe branch history, not the change
   // landing here, so they must not be re-attributed to this release.
 
+  it("ignores PR refs inside a squash dump with SHA-256 commit IDs", () => {
+    const message = `Squashed commit of the following:
+
+commit ${"a".repeat(64)}
+
+    Older shipped PR title (#85)
+
+    Fixes LIN-50`;
+    expect(extractPullRequestNumbersForCommit({ sha: "abc", message })).toEqual([]);
+    expect(ids(extractLinearIssueIdentifiersForCommit({ sha: "abc", message }))).toEqual([]);
+  });
+
   it("ignores PR refs inside a squash sub-commit dump (no real title)", () => {
     const message = `Squashed commit of the following:
 
