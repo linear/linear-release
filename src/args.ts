@@ -40,12 +40,14 @@ export type ParsedCLIArgs = {
 };
 
 function parseReleaseLink(value: string): ReleaseLink {
-  const bareUrl = parseAbsoluteUrl(value.trim());
+  const separatorIndex = value.indexOf("=");
+  // `CI: build=https://example.com` also parses as a URL (with scheme `ci:`), but its address starts after the `=`.
+  const hasLabel = separatorIndex !== -1 && value.indexOf("://") > separatorIndex;
+  const bareUrl = hasLabel ? undefined : parseAbsoluteUrl(value.trim());
   if (bareUrl) {
     return { url: bareUrl.href };
   }
 
-  const separatorIndex = value.indexOf("=");
   if (separatorIndex === -1) {
     throw new Error(`Invalid --link value: "${value}". Expected "https://example.com" or "Label=https://example.com".`);
   }

@@ -181,6 +181,18 @@ describe("parseCLIArgs", () => {
     expect(result.links).toEqual([{ url: "https://ci.example.com/run?id=123&attempt=1" }]);
   });
 
+  it("parses --link with a label containing a colon", () => {
+    const result = parseCLIArgs(["sync", "--link", "CI: build log=https://ci.example.com/run?id=123"]);
+
+    expect(result.links).toEqual([{ label: "CI: build log", url: "https://ci.example.com/run?id=123" }]);
+  });
+
+  it("parses --link with a bare URL without slashes", () => {
+    const result = parseCLIArgs(["sync", "--link", "mailto:releases@example.com?subject=v1.2.0"]);
+
+    expect(result.links).toEqual([{ url: "mailto:releases@example.com?subject=v1.2.0" }]);
+  });
+
   it("trims --link labels and URLs", () => {
     const result = parseCLIArgs(["sync", "--link", " Pipeline = https://ci.example.com/run/123 "]);
 
