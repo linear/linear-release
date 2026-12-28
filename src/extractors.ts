@@ -253,7 +253,12 @@ export function extractLinearIssueIdentifiersForCommit(
 
   // Odd depth = revert; even depth = non-revert or revert-of-revert (re-add).
   const { depth: branchDepth, inner: strippedBranch } = parseRevertBranch(commit.branchName ?? "");
-  const { depth: messageDepth, inner: innerSubject, afterTitle } = parseRevertMessage(commit.message ?? "");
+  const {
+    depth: messageDepth,
+    layers: messageLayers,
+    inner: innerSubject,
+    afterTitle,
+  } = parseRevertMessage(commit.message ?? "");
 
   const found = new Map<string, ExtractedIdentifier>();
 
@@ -292,8 +297,8 @@ export function extractLinearIssueIdentifiersForCommit(
   const scanTarget = messageDepth % 2 === 1 ? afterTitle : (commit.message ?? "");
   const message = stripSquashBlock(scanTarget);
   // A revert of a revert re-adds the original subject's prefix (`[ENG-5] ...`),
-  // which only matches once the `Revert "` layers are unwrapped.
-  const subjectTarget = messageDepth > 0 && messageDepth % 2 === 0 ? innerSubject : message;
+  // which only matches once the `Revert "` and `Reapply "` layers are unwrapped.
+  const subjectTarget = messageLayers > 0 && messageDepth % 2 === 0 ? innerSubject : message;
   if (message.length > 0) {
     for (const match of [...matchCommonSubjectPatterns(subjectTarget), ...matchMagicWordIdentifiers(message)]) {
       if (!found.has(match.identifier)) {
@@ -444,7 +449,7 @@ export function getCommitSubject(message: string | null | undefined): string {
 }
 
 /**
- * Returns the subject with any `Revert "..."` wrapping stripped. For a
+ * Returns the subject with any `Revert "..."` or `Reapply "..."` wrapping stripped. For a
  * non-revert commit this is just the subject; for a revert it's the subject of
  * the commit being reverted. Callers that want to match against what the
  * change is *about* (not the revert mechanics) should use this.
@@ -460,9 +465,13 @@ export function getEffectiveSubject(message: string | null | undefined): string 
  * subject. `afterTitle` is everything outside the unwrapped subject (trailing
  * content on the subject line plus the body), so callers can scan it for the
  * revert author's own references.
+ *
+ * Since Git 2.43, reverting `Revert "X"` is titled `Reapply "X"`. That layer is
+ * unwrapped too, but re-applies the change, so it counts in `layers` and not in `depth`.
  */
 function parseRevertMessage(message: string): {
   depth: number;
+  layers: number;
   inner: string;
   afterTitle: string;
 } {
@@ -472,21 +481,23 @@ function parseRevertMessage(message: string): {
 
   let text = subject;
   let depth = 0;
+  let layers = 0;
   let outerAfter = "";
-  while (/^Revert "/i.test(text)) {
-    const match = text.match(/^Revert "(.+)"(.*)$/);
+  while (/^(?:Revert|Reapply) "/i.test(text)) {
+    const match = text.match(/^(Revert|Reapply) "(.+)"(.*)$/);
     if (!match) break;
-    if (depth === 0) outerAfter = match[2]!;
-    text = match[1]!;
-    depth++;
+    if (layers === 0) outerAfter = match[3]!;
+    text = match[2]!;
+    layers++;
+    if (match[1] === "Revert") depth++;
   }
-  return { depth, inner: text, afterTitle: outerAfter + body };
+  return { depth, layers, inner: text, afterTitle: outerAfter + body };
 }
 
-/** Branch and combined revert depth for `Revert "Merge pull request #N from org/branch"`, or null. */
+/** Branch and combined revert depth for `Revert|Reapply "Merge pull request #N from org/branch"`, or null. */
 function parseRevertedMergeBranch(message: string): { depth: number; inner: string } | null {
-  const { depth: messageDepth, inner } = parseRevertMessage(message);
-  if (messageDepth === 0) return null;
+  const { depth: messageDepth, layers, inner } = parseRevertMessage(message);
+  if (layers === 0) return null;
   const branch = extractBranchNameFromMergeMessage(inner);
   if (!branch) return null;
   const { depth: branchDepth, inner: strippedBranch } = parseRevertBranch(branch);
@@ -510,9 +521,9 @@ export function getRevertMessageDepth(message: string | null | undefined): numbe
 function leadingRevertDepth(message: string): number {
   let text = message;
   let depth = 0;
-  while (/^Revert "/i.test(text)) {
-    depth++;
-    text = text.replace(/^Revert "/i, "");
+  while (/^(?:Revert|Reapply) "/i.test(text)) {
+    if (/^Revert/i.test(text)) depth++;
+    text = text.replace(/^(?:Revert|Reapply) "/i, "");
   }
   return depth;
 }

@@ -775,6 +775,8 @@ describe("getRevertMessageDepth", () => {
     ['Revert "Revert "DRIVE-320: Fix""', 2],
     ['Revert "Revert "Revert "DRIVE-320: Fix"""', 3],
     ['Reapply "DRIVE-320: Fix"', 0],
+    ['Revert "Reapply "DRIVE-320: Fix""', 1],
+    ['Reapply "Revert "DRIVE-320: Fix""', 1],
   ])("message %j → depth %d", (message, expected) => {
     expect(getRevertMessageDepth(message)).toBe(expected);
   });
@@ -943,6 +945,9 @@ describe("extractPullRequestNumbersForCommit", () => {
     ['Revert "Title" (#79504)', [], "plain squash revert (odd depth)"],
     ['Revert "Revert "Title"" (#79620)', [79620], "squash revert-of-revert (even depth)"],
     ['Revert "Revert "Revert "Title""" (#5)', [], "triple squash revert (odd depth)"],
+    ['Reapply "Title" (#79620)', [79620], "squash reapply (even depth)"],
+    ['Revert "Reapply "Title"" (#5)', [], "squash revert of a reapply (odd depth)"],
+    ['Reapply "Revert "Title"" (#5)', [], "squash reapply of a revert (odd depth)"],
   ])("message %j should yield %j (%s)", (message, expected) => {
     const result = extractPullRequestNumbersForCommit({ sha: "abc", message });
     expect(result).toEqual(expected);

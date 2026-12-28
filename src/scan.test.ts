@@ -121,6 +121,20 @@ describe("scanCommits", () => {
       expect(ids(result.revertedIssueReferences)).toEqual([]);
     });
 
+    it("re-adds on a reapply", () => {
+      const reapply = `Reapply "${merge.split("\n")[0]}"\n\nThis reverts commit cccc.`;
+      const result = scanCommits([commit("a1", merge), commit("r1", revert), commit("ra1", reapply)], {});
+      expect(ids(result.issueReferences)).toEqual(["ENG-100"]);
+      expect(ids(result.revertedIssueReferences)).toEqual([]);
+    });
+
+    it("reverts on a revert of a reapply", () => {
+      const revertReapply = `Revert "Reapply "${merge.split("\n")[0]}""\n\nThis reverts commit dddd.`;
+      const result = scanCommits([commit("a1", merge), commit("rr1", revertReapply)], {});
+      expect(ids(result.issueReferences)).toEqual([]);
+      expect(ids(result.revertedIssueReferences)).toEqual(["ENG-100"]);
+    });
+
     it("re-adds on a revert of a revert PR's merge", () => {
       const result = scanCommits(
         [commit("ra1", 'Revert "Merge pull request #456 from org/revert-123-user/eng-100-add-thing"')],
@@ -135,6 +149,9 @@ describe("scanCommits", () => {
     const add = { sha: "a1", message: subject };
     const revert = { sha: "r1", message: `Revert "${subject}"` };
     const reAdd = { sha: "rr1", message: `Revert "Revert "${subject}""` };
+    // Since Git 2.43, reverting a revert is titled `Reapply "..."`.
+    const reapply = { sha: "ra1", message: `Reapply "${subject}"` };
+    const revertReapply = { sha: "r2", message: `Revert "Reapply "${subject}""` };
 
     it("reverts the issue", () => {
       const result = scanCommits([add, revert], {});
@@ -146,6 +163,18 @@ describe("scanCommits", () => {
       const result = scanCommits([add, revert, reAdd], {});
       expect(result.issueReferences).toEqual([{ identifier: "ENG-5", commitSha: "rr1" }]);
       expect(result.revertedIssueReferences).toEqual([]);
+    });
+
+    it("re-adds the issue on a reapply", () => {
+      const result = scanCommits([add, revert, reapply], {});
+      expect(result.issueReferences).toEqual([{ identifier: "ENG-5", commitSha: "ra1" }]);
+      expect(result.revertedIssueReferences).toEqual([]);
+    });
+
+    it("reverts the issue on a revert of a reapply", () => {
+      const result = scanCommits([add, revert, reapply, revertReapply], {});
+      expect(result.issueReferences).toEqual([]);
+      expect(result.revertedIssueReferences).toEqual([{ identifier: "ENG-5", commitSha: "r2" }]);
     });
   });
 
@@ -286,6 +315,12 @@ describe("scanCommits", () => {
           message: 'Revert "Revert "fix: login bug. Fixes ENG-100""',
         },
       ];
+      const result = scanCommits(commits, { includeSubjects: "^(feat|fix):" });
+      expect(ids(result.issueReferences)).toEqual(["ENG-100"]);
+    });
+
+    it("matches the inner subject of a reapply", () => {
+      const commits: CommitContext[] = [{ sha: "ra1", message: 'Reapply "fix: login bug. Fixes ENG-100"' }];
       const result = scanCommits(commits, { includeSubjects: "^(feat|fix):" });
       expect(ids(result.issueReferences)).toEqual(["ENG-100"]);
     });
